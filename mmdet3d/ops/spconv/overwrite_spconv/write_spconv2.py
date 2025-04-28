@@ -65,10 +65,10 @@ def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict,
             # 0.3.* to version 0.4+
             if len(param.shape) == 0 and len(input_param.shape) == 1:
                 input_param = input_param[0]
-            if version != 2:
-                dims = [len(input_param.shape) - 1] + list(
-                    range(len(input_param.shape) - 1))
-                input_param = input_param.permute(*dims)
+            # if version != 2:
+            #     dims = [len(input_param.shape) - 1] + list(
+            #         range(len(input_param.shape) - 1))
+            #     input_param = input_param.permute(*dims)
             if input_param.shape != param.shape:
                 # local shape should match the one in checkpoint
                 error_msgs.append(

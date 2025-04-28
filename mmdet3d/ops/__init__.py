@@ -28,6 +28,9 @@ from .pointnet_modules import (PAConvCUDASAModule, PAConvCUDASAModuleMSG,
                                build_sa_module)
 from .sparse_block import (SparseBasicBlock, SparseBottleneck,
                            make_sparse_convmodule)
+from .sst.sst_ops import (flat2window, window2flat, SRATensor, DebugSRATensor,
+                          get_flat2win_inds, get_inner_win_inds, make_continuous_inds,
+                          flat2window_v2, window2flat_v2, get_flat2win_inds_v2, get_window_coors)
 
 __all__ = [
     'nms', 'soft_nms', 'RoIAlign', 'roi_align', 'get_compiler_version',
@@ -44,5 +47,8 @@ __all__ = [
     'get_compiler_version', 'assign_score_withk', 'get_compiling_cuda_version',
     'Points_Sampler', 'build_sa_module', 'PAConv', 'PAConvCUDA',
     'PAConvSAModuleMSG', 'PAConvSAModule', 'PAConvCUDASAModule',
-    'PAConvCUDASAModuleMSG', 'RoIPointPool3d'
+    'PAConvCUDASAModuleMSG', 'RoIPointPool3d',
+    'flat2window', 'window2flat', 'SRATensor', 'DebugSRATensor',
+    'get_flat2win_inds', 'get_inner_win_inds', 'make_continuous_inds',
+    'flat2window_v2', 'window2flat_v2', 'get_flat2win_inds_v2', 'get_window_coors'
 ]

@@ -36,7 +36,8 @@ class MVXTwoStageDetector(Base3DDetector):
                  train_cfg=None,
                  test_cfg=None,
                  pretrained=None,
-                 init_cfg=None):
+                 init_cfg=None,
+                 **kwargs):
         super(MVXTwoStageDetector, self).__init__(init_cfg=init_cfg)
 
         if pts_voxel_layer:
@@ -69,6 +70,11 @@ class MVXTwoStageDetector(Base3DDetector):
             self.img_rpn_head = builder.build_head(img_rpn_head)
         if img_roi_head is not None:
             self.img_roi_head = builder.build_head(img_roi_head)
+
+        self.fusion_encoder = None
+        fusion_encoder = kwargs.get('fusion_encoder', None)
+        if fusion_encoder is not None:
+            self.fusion_encoder = builder.build_middle_encoder(fusion_encoder)
 
         self.train_cfg = train_cfg
         self.test_cfg = test_cfg
@@ -170,6 +176,8 @@ class MVXTwoStageDetector(Base3DDetector):
 
     def extract_img_feat(self, img, img_metas):
         """Extract features of images."""
+        if img is not None and img.dtype == torch.double:
+            img = img.float()
         if self.with_img_backbone and img is not None:
             input_shape = img.shape[-2:]
             # update real input shape of each single img
