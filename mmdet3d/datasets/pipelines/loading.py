@@ -691,3 +691,132 @@ class LoadAnnotations3D(LoadAnnotations):
         repr_str += f'{indent_str}with_bbox_depth={self.with_bbox_depth}, '
         repr_str += f'{indent_str}poly2mask={self.poly2mask})'
         return repr_str
+
+import torch
+
+@PIPELINES.register_module()
+class SparseDepth(object):
+    """
+    Generate a sparse depth map from the point clouds, the depth map should have the same size with image features
+    使用原始lidar2img投影后根据scale_factors调整坐标
+    """
+    def __init__(self, shape, scale_factors, depth_mean=14.41, depth_var=156.89, exp_time=0):
+        self.shape = shape
+        self.scale_factors = scale_factors
+        self.depth_mean = depth_mean
+        self.depth_var = depth_var
+        self.exp_time = exp_time
+
+    def __call__(self, results):
+        all_points = results['points'].tensor
+        curr_mask = all_points[:, 4] == 0
+        points = all_points[curr_mask]
+        points = points[:, :3]  # 只取xyz坐标
+        
+        # 使用数据集中预计算的lidar2img变换矩阵
+        lidar2imgs = results['lidar2img']
+
+        depth_features = []
+        for view_id in range(len(lidar2imgs)):
+            h_shape, w_shape = self.shape
+
+            # 使用原始lidar2img矩阵投影到原始图像坐标
+            lidar2img_matrix = lidar2imgs[view_id]
+            
+            # 转换为齐次坐标
+            points_hom = torch.cat([points, torch.ones_like(points[:, :1])], dim=1)  # N, 4
+            lidar2img_torch = torch.from_numpy(lidar2img_matrix).type_as(points_hom)
+            
+            # 投影到相机坐标系+齐次坐标
+            points_cam_hom = points_hom @ lidar2img_torch.T  # (N, 4) @ (4, 4) -> (N, 4)
+            
+            # 深度值
+            depth = points_cam_hom[:, 2]
+            
+            # 过滤掉深度小于等于0的点
+            positive_depth_mask = depth > 1e-6
+            if positive_depth_mask.sum() == 0:
+                # 如果没有有效点，创建空的深度特征
+                depth_features_view = []
+                for scale in self.scale_factors:
+                    w_scale_shape = w_shape // scale
+                    h_scale_shape = h_shape // scale
+                    depth_feature = torch.zeros((2, h_scale_shape, w_scale_shape))
+                    depth_features_view.append(depth_feature)
+                depth_features_view = torch.stack(depth_features_view, dim=0)
+                depth_features.append(depth_features_view)
+                continue
+                
+            points_cam_hom = points_cam_hom[positive_depth_mask]
+            depth = depth[positive_depth_mask]
+            
+            # 透视除法得到像素坐标 (u, v)
+            points_img = points_cam_hom[:, :2] / points_cam_hom[:, 2:3]
+            
+            # 过滤掉图像边界外的点
+            in_bounds_mask = (points_img[:, 0] >= 0) & (points_img[:, 0] < w_shape) & \
+                            (points_img[:, 1] >= 0) & (points_img[:, 1] < h_shape)
+            
+            points_img_valid = points_img[in_bounds_mask]
+            depth_valid = depth[in_bounds_mask]
+            
+            # 按深度排序（远到近）
+            if len(depth_valid) > 0:
+                sort_id = torch.argsort(-depth_valid)
+                points_img_valid = points_img_valid[sort_id]
+                depth_valid = depth_valid[sort_id]
+
+            depth_features_view = []
+            for scale in self.scale_factors:
+                w_scale_shape = w_shape // scale
+                h_scale_shape = h_shape // scale
+                
+                # 根据scale调整2D坐标
+                points_img_scaled = points_img_valid / scale
+                
+                # 过滤掉缩放后超出边界的点
+                scale_bounds_mask = (points_img_scaled[:, 0] >= 0) & (points_img_scaled[:, 0] < w_scale_shape-1) & \
+                                   (points_img_scaled[:, 1] >= 0) & (points_img_scaled[:, 1] < h_scale_shape-1)
+                
+                points_img_scale_valid = points_img_scaled[scale_bounds_mask]
+                depth_scale_valid = depth_valid[scale_bounds_mask]
+                
+                # 生成深度特征图
+                depth_feature = torch.zeros((2, h_scale_shape, w_scale_shape))
+                
+                if len(points_img_scale_valid) > 0:
+                    cx = points_img_scale_valid[:, 0].long()
+                    cy = points_img_scale_valid[:, 1].long()
+                    
+                    depth_feature[0, cy, cx] = depth_scale_valid
+                    depth_feature[1, cy, cx] = 1
+
+                    if self.exp_time > 0:
+                        zero_inds = depth_feature[1] == 0
+                        depth_map = depth_feature[0]
+                        depth_map[zero_inds] = 9999
+                        for i in range(self.exp_time):
+                            depth_feature_new = torch.zeros_like(depth_map) + 9999
+                            depth_feature_new[1:] = torch.minimum(depth_feature_new[1:], depth_map[:-1])
+                            depth_feature_new[:-1] = torch.minimum(depth_feature_new[:-1], depth_map[1:])
+                            depth_feature_new[:, 1:] = torch.minimum(depth_feature_new[:, 1:], depth_map[:, :-1])
+                            depth_feature_new[:, :-1] = torch.minimum(depth_feature_new[:, :-1], depth_map[:, 1:])
+
+                            depth_map = torch.where(zero_inds, depth_feature_new, depth_map)
+                            zero_inds = depth_map == 9999
+                        depth_map[zero_inds] = 0
+                        depth_feature[0] = depth_map
+                        depth_feature[1, torch.logical_not(zero_inds)] = 1
+
+                depth_features_view.append(depth_feature)
+            
+            depth_features_view = torch.stack(depth_features_view, dim=0)  # [num_scale, 2, h_scale_shape, w_scale_shape)
+            depth_features.append(depth_features_view)
+        
+        depth_features = torch.stack(depth_features, dim=0)  # [num_view, num_scale, 2, h_scale_shape, w_scale_shape)
+
+        depth_features[:, :, 0] = (depth_features[:, :, 0] - self.depth_mean) / np.sqrt(self.depth_var)
+        depth_features[:, :, 0] = depth_features[:, :, 0] * depth_features[:, :, 1]
+        results['sparse_depth'] = depth_features
+
+        return results
