@@ -782,7 +782,7 @@ class SparseDepth(object):
                 depth_scale_valid = depth_valid[scale_bounds_mask]
                 
                 # 生成深度特征图
-                depth_feature = torch.zeros((2, h_scale_shape, w_scale_shape))
+                depth_feature = torch.zeros((3, h_scale_shape, w_scale_shape))
                 
                 if len(points_img_scale_valid) > 0:
                     cx = points_img_scale_valid[:, 0].long()
@@ -814,7 +814,9 @@ class SparseDepth(object):
             depth_features.append(depth_features_view)
         
         depth_features = torch.stack(depth_features, dim=0)  # [num_view, num_scale, 2, h_scale_shape, w_scale_shape)
+        depth_features = depth_features.permute(1, 0, 2, 3, 4)  # [num_scale, num_view, 2, h_scale_shape, w_scale_shape)
 
+        depth_features[:, :, 2] = depth_features[:, :, 0] # save original depth
         depth_features[:, :, 0] = (depth_features[:, :, 0] - self.depth_mean) / np.sqrt(self.depth_var)
         depth_features[:, :, 0] = depth_features[:, :, 0] * depth_features[:, :, 1]
         results['sparse_depth'] = depth_features
