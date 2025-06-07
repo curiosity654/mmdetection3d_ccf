@@ -741,7 +741,7 @@ class SparseDepth(object):
                 for scale in self.scale_factors:
                     w_scale_shape = w_shape // scale
                     h_scale_shape = h_shape // scale
-                    depth_feature = torch.zeros((2, h_scale_shape, w_scale_shape))
+                    depth_feature = torch.zeros((3, h_scale_shape, w_scale_shape))
                     depth_features_view.append(depth_feature)
                 depth_features_view = torch.stack(depth_features_view, dim=0)
                 depth_features.append(depth_features_view)
